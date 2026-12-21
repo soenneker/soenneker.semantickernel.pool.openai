@@ -51,25 +51,31 @@ public static class SemanticKernelPoolOpenAiExtension
             TokensPerDay = tokensPerDay,
             KernelFactory = async (opts, factoryCancellationToken) =>
             {
+                factoryCancellationToken.ThrowIfCancellationRequested();
+                KernelType? connectorType = opts.Type;
+                var credential = new ApiKeyCredential(opts.ApiKey!);
+                var endpointUri = new Uri(opts.Endpoint!);
+
+#pragma warning disable SKEXP0010
+                if (connectorType == KernelType.Chat || connectorType == KernelType.Embedding)
+                {
+                    var client = new OpenAIClient(credential, new OpenAIClientOptions { Endpoint = endpointUri });
+                    return connectorType == KernelType.Chat
+                        ? Kernel.CreateBuilder().AddOpenAIChatCompletion(opts.ModelId!, client)
+                        : Kernel.CreateBuilder().AddOpenAIEmbeddingGenerator(opts.ModelId!, client);
+                }
+
                 HttpClient httpClient = await httpClientCache.Get($"openai:{poolId}:{key}", static () => new HttpClientOptions
                 {
                     Timeout = TimeSpan.FromSeconds(300)
                 }, factoryCancellationToken)
                 .NoSync();
 
-#pragma warning disable SKEXP0010
-                var client = new OpenAIClient(new ApiKeyCredential(opts.ApiKey!), new OpenAIClientOptions
+                return connectorType switch
                 {
-                    Endpoint = new Uri(opts.Endpoint!)
-                });
-
-                return opts.Type switch
-                {
-                    var t when t == KernelType.Chat => Kernel.CreateBuilder().AddOpenAIChatCompletion(opts.ModelId!, client),
                     var t when t == KernelType.Audio => Kernel.CreateBuilder().AddOpenAITextToAudio(opts.ModelId!, opts.ApiKey!, httpClient: httpClient),
                     var t when t == KernelType.Image => Kernel.CreateBuilder().AddOpenAITextToImage(opts.ApiKey!, null, opts.ModelId, httpClient: httpClient),
-                    var t when t == KernelType.Embedding => Kernel.CreateBuilder().AddOpenAIEmbeddingGenerator(opts.ModelId!, client),
-                    _ => throw new NotSupportedException($"Unsupported KernelType '{opts.Type}' for OpenAI registration.")
+                    _ => throw new NotSupportedException($"Unsupported KernelType '{connectorType}' for OpenAI registration.")
                 };
 #pragma warning restore SKEXP0010
             }
